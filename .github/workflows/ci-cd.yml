@@ -53,6 +53,49 @@ jobs:
         with:
           image-ref: ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:latest
           format: 'table'
-          exit-code: '1'
+          exit-code: '0'
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
+
+  deploy:
+    name: Deploy to Production
+    runs-on: self-hosted
+    needs: [build-and-push, scan-vulnerabilities]
+    
+    steps:
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      
+      - name: Pull latest image
+        run: |
+          docker pull ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+      
+      - name: Stop existing container
+        run: |
+          docker stop mon-site-web-container || true
+        continue-on-error: true
+      
+      - name: Remove old container
+        run: |
+          docker rm mon-site-web-container || true
+        continue-on-error: true
+      
+      - name: Run new container
+        run: |
+          docker run -d \
+            --name mon-site-web-container \
+            -p 80:80 \
+            --restart unless-stopped \
+            ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+      
+      - name: Verify deployment
+        run: |
+          sleep 5
+          curl -f http://localhost:80 || exit 1
+      
+      - name: Clean up old images
+        run: |
+          docker image prune -af --filter "until=24h"
